@@ -10,23 +10,209 @@
 'use strict';
 
 // ─────────────────────────────────────────────
-//  Canvas setup — fixed 1512×982 design space
+//  Canvas setup — responsive full-bleed design space
+//  The design height stays 982 (the original Figma frame height); the design
+//  width follows the viewport aspect ratio (W = 982 × vw / vh). The stage is
+//  then scaled to cover the viewport exactly, so the cream poster sheet fills
+//  100vw × 100dvh with no letterbox bars on any screen.
 // ─────────────────────────────────────────────
 const paperCanvas = document.getElementById('paperCanvas');
 const ctx         = paperCanvas.getContext('2d', { willReadFrequently: true });
+const posterStage = document.getElementById('posterStage');
+const rootEl      = document.documentElement;
 
-const W = 1512;
+const BASE_W = 1512;
 const H = 982;
+let W = BASE_W;
+let RS = 1; // canvas backing-store scale (keeps the canvas crisp on high-DPR screens)
 
-paperCanvas.width  = W;
-paperCanvas.height = H;
+// Layout values (recomputed by computeLayout for every viewport)
+let compactLayout = false;
+let COL_W = 283;
+let COL_H = 554;
+const COL_GAP = 12;
+let LEFT_X = 467, RIGHT_X = 762, LEFT_Y = 79, RIGHT_Y = 79;
+let titleW = 700, titleLeft = 406, titleTop = -108, titleCx = 756, titleBaselineY = 542;
+let titleScale = 1;
+let textStyle = null;
+let assetRects = {};
 
-function resize() {
-  const scale = Math.min(window.innerWidth / W, window.innerHeight / H);
-  document.documentElement.style.setProperty('--scale', scale);
+const ASSET_BASE = {
+  strip1: { x: 84,  y: 722, w: 277, h: 183 },
+  red:    { x: 361, y: 737, w: 251, h: 165 },
+  yellow: { x: 635, y: 750, w: 230, h: 152 },
+  blue:   { x: 865, y: 722, w: 302, h: 199 },
+  strip2: { x: 1094, y: 712, w: 382, h: 252 }
+};
+const ASSET_CLASSES = {
+  strip1: 'paper-strip-1',
+  red: 'flower-red',
+  yellow: 'flower-yellow',
+  blue: 'flower-blue',
+  strip2: 'paper-strip-2'
+};
+const ASSET_ORDER = ['strip1', 'red', 'yellow', 'blue', 'strip2'];
+
+function makeTextStyle(font) {
+  return {
+    font: font,
+    lineH: font * 1.6,
+    padX: Math.max(12, font * 1.1),
+    padTop: Math.max(24, font * 2.0),
+    padBottom: Math.max(20, font * 1.8),
+    cut: font * 2.2
+  };
 }
-window.addEventListener('resize', resize);
-resize();
+
+// Compute every design-unit position for the current viewport.
+function computeLayout() {
+  const vw = Math.max(1, window.innerWidth);
+  const vh = Math.max(1, window.innerHeight);
+
+  W = Math.round((vw / vh) * H * 100) / 100;
+  compactLayout = W < 800;
+  const cx = W / 2;
+
+  // ── Decorative asset palette along the bottom ──
+  const assetScale = W >= BASE_W ? 1 : W / BASE_W;
+  const bottomMargin = Math.max(14 / (vh / H), 18 * assetScale);
+  const paletteBottom = H - bottomMargin;
+  const spread = W >= BASE_W
+    ? Math.max(1, (W - 36 - ASSET_BASE.strip2.w - 84) / (ASSET_BASE.strip2.x - 84))
+    : 1;
+
+  assetRects = {};
+  for (const key of ASSET_ORDER) {
+    const b = ASSET_BASE[key];
+    const w = b.w * assetScale;
+    const h = b.h * assetScale;
+    const x = W >= BASE_W ? 84 + (b.x - 84) * spread : b.x * assetScale;
+    const bottomNew = paletteBottom - (964 - (b.y + b.h)) * assetScale;
+    assetRects[key] = { x: x, y: bottomNew - h, w: w, h: h };
+  }
+  const paletteTop = Math.min(...ASSET_ORDER.map(key => assetRects[key].y));
+
+  // ── Title 業 ──
+  titleW = compactLayout ? Math.min(700, W - 24) : 700;
+  titleScale = titleW / 700;
+  titleLeft = cx - titleW / 2;
+  titleCx = cx;
+
+  // ── Jibang text columns ──
+  COL_W = Math.min(283, compactLayout ? (W - 32 - COL_GAP) / 2 : 283);
+
+  if (compactLayout) {
+    const availH = paletteTop - 20 - LEFT_Y;
+    let chosen = null;
+    // Pick the largest type size that still fits between the top and the palette.
+    for (let f = 22; f >= 11.5; f -= 0.5) {
+      const st = makeTextStyle(f);
+      const hL = measureTextHeight(TEXT_LEFT, COL_W, st);
+      const hR = measureTextHeight(TEXT_RIGHT, COL_W, st);
+      const colH = Math.ceil(Math.max(hL, hR)) + st.padTop + st.padBottom;
+      if (LEFT_Y + colH <= availH) { chosen = { st: st, colH: colH }; break; }
+    }
+    if (!chosen) {
+      const st = makeTextStyle(11.5);
+      const hL = measureTextHeight(TEXT_LEFT, COL_W, st);
+      const hR = measureTextHeight(TEXT_RIGHT, COL_W, st);
+      chosen = { st: st, colH: Math.ceil(Math.max(hL, hR)) + st.padTop + st.padBottom };
+    }
+    textStyle = chosen.st;
+    COL_H = Math.max(120, chosen.colH);
+  } else {
+    textStyle = makeTextStyle(16);
+    textStyle.padX = 30;
+    textStyle.padTop = 45;
+    textStyle.padBottom = 67;
+    textStyle.cut = 35;
+    const hL = measureTextHeight(TEXT_LEFT, COL_W, textStyle);
+    const hR = measureTextHeight(TEXT_RIGHT, COL_W, textStyle);
+    COL_H = Math.max(554, Math.ceil(Math.max(hL, hR)) + textStyle.padBottom);
+  }
+
+  LEFT_X = cx - COL_W - COL_GAP / 2;
+  RIGHT_X = cx + COL_GAP / 2;
+  LEFT_Y = 79;
+  RIGHT_Y = 79;
+
+  // ── Title vertical position ──
+  if (compactLayout) {
+    // Sit slightly above the middle of the columns block.
+    const glyphCenter = LEFT_Y + COL_H * 0.44;
+    titleTop = glyphCenter - 388.5 * titleScale;
+  } else {
+    titleTop = -108;
+  }
+  titleBaselineY = titleTop + 650 * titleScale;
+
+  rootEl.style.setProperty('--vw', vw + 'px');
+  rootEl.style.setProperty('--vh', vh + 'px');
+  rootEl.style.setProperty('--scale', String(vh / H));
+  // A4 landscape with 10mm margins: 277mm × 190mm at 96dpi
+  rootEl.style.setProperty('--print-scale', String(Math.min(1046.93 / W, 718.11 / H)));
+}
+
+// Apply the layout: stage geometry, layers, canvas backing store and simulation.
+function applyLayout() {
+  computeLayout();
+
+  const dpr = window.devicePixelRatio || 1;
+  // Crisp on Retina/high-DPR screens, capped so the cloth simulation stays fast.
+  RS = Math.max(1, Math.min(dpr, 2, Math.sqrt(4.5e6 / (W * H))));
+
+  posterStage.style.width = W + 'px';
+  posterStage.style.height = H + 'px';
+
+  const svg = document.getElementById('bgTitleSvg');
+  if (svg) {
+    svg.style.left = titleLeft + 'px';
+    svg.style.top = titleTop + 'px';
+    svg.style.width = titleW + 'px';
+    svg.style.height = (titleW * 840 / 700) + 'px';
+  }
+
+  for (const key of ASSET_ORDER) {
+    const el = document.querySelector('.asset.' + ASSET_CLASSES[key]);
+    const r = assetRects[key];
+    if (!el) continue;
+    el.style.left = r.x + 'px';
+    el.style.top = r.y + 'px';
+    el.style.width = r.w + 'px';
+    el.style.height = r.h + 'px';
+  }
+
+  paperCanvas.width = Math.max(1, Math.round(W * RS));
+  paperCanvas.height = Math.max(1, Math.round(H * RS));
+  ctx.setTransform(RS, 0, 0, RS, 0, 0);
+
+  buildCloths();
+  buildMaskPoints();
+}
+
+let resizeTimer = 0;
+function handleResize() {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(function () {
+    const vw = Math.max(1, window.innerWidth);
+    const vh = Math.max(1, window.innerHeight);
+    rootEl.style.setProperty('--vw', vw + 'px');
+    rootEl.style.setProperty('--vh', vh + 'px');
+
+    const inPlay = gameStarted || isCollapsing || stickers.length > 0 ||
+      (clothLeft && !clothLeft.isFullyBurned && clothLeft.isBurning) ||
+      (clothRight && !clothRight.isFullyBurned && clothRight.isBurning);
+
+    if (inPlay) {
+      // Keep the game state intact — just rescale the stage to cover the viewport.
+      rootEl.style.setProperty('--scale', String(Math.max(vw / W, vh / H)));
+    } else {
+      applyLayout();
+    }
+  }, 120);
+}
+window.addEventListener('resize', handleResize);
+window.addEventListener('orientationchange', handleResize);
 
 // ─────────────────────────────────────────────
 //  Game state variables
@@ -61,7 +247,7 @@ stickerImages.yellow.src = 'assets/flower_yellow.webp';
 stickerImages.blue.src   = 'assets/flower_blue.webp';
 stickerImages.strip2.src = 'assets/paper strip 2.webp';
 
-// 70% scale size based on Figma widths
+// 70% scale size based on Figma widths (multiplied by titleScale at draw time)
 const stickerBaseWidths = {
   strip1: 277 * 0.7,
   red: 251 * 0.7,
@@ -82,15 +268,14 @@ function buildMaskPoints() {
   const mctx = maskCanvas.getContext('2d');
 
   mctx.fillStyle = '#000000';
-  mctx.font = "700px 'Dela Gothic One'";
+  mctx.font = `${(700 * titleScale).toFixed(2)}px 'Dela Gothic One'`;
   mctx.textAlign = 'center';
   mctx.textBaseline = 'alphabetic';
 
-  // Render '業' at exactly the same absolute position as the SVG title
-  // SVG box: left=406, top=-108, text-anchor=middle at x=350, y=650.
-  // Absolute X = 406 + 350 = 756
-  // Absolute Y = -108 + 650 = 542
-  mctx.fillText('業', 756, 542);
+  // Render '業' at the same absolute position as the SVG title
+  // (SVG box: text-anchor=middle at x=350, y=650 in a 700×840 viewBox;
+  //  on the 1512×982 design that is x=756, y=542).
+  mctx.fillText('業', titleCx, titleBaselineY);
 
   maskPoints = [];
   const imgData = mctx.getImageData(0, 0, W, H);
@@ -172,10 +357,11 @@ function drawParagraph(octx, text, x, y, maxWidth, lineHeight) {
   return curY;
 }
 
-function measureTextHeight(text, colW) {
+function measureTextHeight(text, colW, st) {
+  const style = st || makeTextStyle(16);
   const oc = document.createElement('canvas');
   const octx = oc.getContext('2d');
-  const px = 30, fontSize = 16, lineH = 25.6;
+  const px = style.padX, fontSize = style.font, lineH = style.lineH;
   octx.font = `400 ${fontSize}px 'Noto Sans KR', sans-serif`;
   const maxW = colW - px * 2;
   
@@ -217,13 +403,15 @@ function measureTextHeight(text, colW) {
   return totalLines * lineH;
 }
 
-function buildTextTexture(text, colW, colH) {
+function buildTextTexture(text, colW, colH, st) {
+  const style = st || makeTextStyle(16);
   const oc   = document.createElement('canvas');
-  oc.width   = colW;
-  oc.height  = colH;
+  oc.width   = Math.max(1, Math.round(colW * RS));
+  oc.height  = Math.max(1, Math.round(colH * RS));
   const octx = oc.getContext('2d');
+  octx.scale(RS, RS);
 
-  const cut = 35; // Size of the top corner chamfer
+  const cut = style.cut; // Size of the top corner chamfer
 
   // Path for traditional Jibang paper shape (chamfered top corners)
   octx.beginPath();
@@ -266,8 +454,8 @@ function buildTextTexture(text, colW, colH) {
     octx.stroke();
   }
 
-  // Text: Noto Sans KR, 16px, line-height 25.6px, top-padding 45px to clear the cut corners
-  const px = 30, py = 45, fontSize = 16, lineH = 25.6;
+  // Text: Noto Sans KR, top-padding clears the cut corners
+  const px = style.padX, py = style.padTop, fontSize = style.font, lineH = style.lineH;
   octx.font         = `400 ${fontSize}px 'Noto Sans KR', sans-serif`;
   octx.textBaseline = 'top';
   const maxW = colW - px * 2;
@@ -480,7 +668,7 @@ class Cloth {
     if (this.isBurning && this.burnStartPoint) {
       const cx = this.burnStartPoint.x;
       const cy = this.burnStartPoint.y;
-      const maxRadius = 1200; // Large enough to cover whole cloth height
+      const maxRadius = Math.max(1200, Math.hypot(W, H)); // Large enough to cover the whole canvas
       const R = this.burnProgress * maxRadius;
       const noiseSeed = this.burnProgress * 15;
 
@@ -512,12 +700,13 @@ class Cloth {
     }
 
     // Render columns with a 3D drop shadow onto background
+    // (canvas shadows ignore the CTM, so scale them with the backing store)
     ctx.save();
     ctx.shadowColor = 'rgba(0, 0, 0, 0.22)';
-    ctx.shadowBlur = 18;
-    ctx.shadowOffsetX = 3;
-    ctx.shadowOffsetY = 8;
-    ctx.drawImage(offCanvas, 0, 0);
+    ctx.shadowBlur = 18 * RS;
+    ctx.shadowOffsetX = 3 * RS;
+    ctx.shadowOffsetY = 8 * RS;
+    ctx.drawImage(offCanvas, 0, 0, W, H);
     ctx.restore();
   }
 }
@@ -561,42 +750,27 @@ let offLeftCtx     = null;
 let offRightCanvas = null;
 let offRightCtx    = null;
 
-// Columns are 10% narrower (315 * 0.9 = 283px) to fit longer texts dynamically
-const COL_W   = 283;
-let   COL_H   = 554; // default base height
-
-// Centering math for width 283px with 12px gap:
-// Total width = 283 * 2 + 12 = 578px
-// LEFT_X = (1512 - 578) / 2 = 467px
-// RIGHT_X = 467 + 283 + 12 = 762px
-const LEFT_X  = 467;
-const LEFT_Y  = 79;
-const RIGHT_X = 762;
-const RIGHT_Y = 79;
+// Column geometry (COL_W, COL_H, LEFT_X, RIGHT_X, LEFT_Y, RIGHT_Y) is computed
+// in computeLayout() so the two columns always sit centered in the stage.
 
 function buildCloths() {
-  // Bottom padding is halved (now +67 instead of +90)
-  const hLeft = measureTextHeight(TEXT_LEFT, COL_W) + 67;
-  const hRight = measureTextHeight(TEXT_RIGHT, COL_W) + 67;
-  COL_H = Math.max(554, Math.ceil(Math.max(hLeft, hRight)));
-
-  document.documentElement.style.setProperty('--col-h', COL_H + 'px');
-
   clothLeft  = new Cloth(LEFT_X,  LEFT_Y,  COL_W, COL_H, COLS_PER_CLOTH, ROWS_PER_CLOTH);
   clothRight = new Cloth(RIGHT_X, RIGHT_Y, COL_W, COL_H, COLS_PER_CLOTH, ROWS_PER_CLOTH);
 
-  offLeft  = buildTextTexture(TEXT_LEFT,  COL_W, COL_H);
-  offRight = buildTextTexture(TEXT_RIGHT, COL_W, COL_H);
+  offLeft  = buildTextTexture(TEXT_LEFT,  COL_W, COL_H, textStyle);
+  offRight = buildTextTexture(TEXT_RIGHT, COL_W, COL_H, textStyle);
 
   offLeftCanvas = document.createElement('canvas');
-  offLeftCanvas.width = W;
-  offLeftCanvas.height = H;
+  offLeftCanvas.width = Math.max(1, Math.round(W * RS));
+  offLeftCanvas.height = Math.max(1, Math.round(H * RS));
   offLeftCtx = offLeftCanvas.getContext('2d');
+  offLeftCtx.setTransform(RS, 0, 0, RS, 0, 0);
 
   offRightCanvas = document.createElement('canvas');
-  offRightCanvas.width = W;
-  offRightCanvas.height = H;
+  offRightCanvas.width = Math.max(1, Math.round(W * RS));
+  offRightCanvas.height = Math.max(1, Math.round(H * RS));
   offRightCtx = offRightCanvas.getContext('2d');
+  offRightCtx.setTransform(RS, 0, 0, RS, 0, 0);
 }
 
 // ─────────────────────────────────────────────
@@ -620,15 +794,28 @@ function updateMousePos(cx, cy) {
 }
 
 // Detect which decorative asset is dragged from Layer 2 (Infinite source piles)
-// Positions in 1512x982 coordinate space:
+// Uses the current (responsive) palette rectangles computed in computeLayout().
 function getAssetTypeAt(mx, my) {
-  if (mx >= 84 && mx <= 361 && my >= 722 && my <= 905) return 'strip1';
-  if (mx >= 361 && mx <= 612 && my >= 737 && my <= 902) return 'red';
-  if (mx >= 635 && mx <= 865 && my >= 750 && my <= 902) return 'yellow';
-  if (mx >= 865 && mx <= 1167 && my >= 722 && my <= 921) return 'blue';
-  if (mx >= 1094 && mx <= 1476 && my >= 712 && my <= 964) return 'strip2';
+  for (const key of ASSET_ORDER) {
+    const r = assetRects[key];
+    if (!r) continue;
+    if (mx >= r.x && mx <= r.x + r.w && my >= r.y && my <= r.y + r.h) return key;
+  }
   return null;
 }
+
+function paletteTopY() {
+  let top = H;
+  for (const key of ASSET_ORDER) {
+    if (assetRects[key]) top = Math.min(top, assetRects[key].y);
+  }
+  return top;
+}
+
+// Title-relative anchor points (identical to the original 1512×982 values at titleScale = 1):
+//   focus  (756, 420) and pivot (756, 312)
+function titleFocusY() { return titleTop + 528 * titleScale; }
+function titlePivotY() { return titleTop + 420 * titleScale; }
 
 function handleColumnClick(mx, my) {
   if (gameStarted) return;
@@ -684,7 +871,7 @@ function startDragging(type, clientX, clientY) {
 
 function sproutSticker(type, mx, my) {
   if (isCollapsing) return;
-  if (my > 700) return; // Ignore sprouts in the bottom tray region to avoid premature collapse
+  if (my > paletteTopY() - 12) return; // Ignore sprouts in the bottom tray region to avoid premature collapse
 
   // Find nearest stroke point
   let minDist = Infinity;
@@ -703,10 +890,10 @@ function sproutSticker(type, mx, my) {
 
   minDist = Math.sqrt(minDist);
 
-  // Snapping tolerance (120px)
-  if (minDist <= 120 && nearestPoint) {
-    const distToCenter = Math.hypot(nearestPoint.x - 756, nearestPoint.y - 420);
-    let targetScale = 0.7 - (distToCenter / 800) * 0.25;
+  // Snapping tolerance (120px on the 1512-wide design)
+  if (minDist <= 120 * titleScale && nearestPoint) {
+    const distToCenter = Math.hypot(nearestPoint.x - titleCx, nearestPoint.y - titleFocusY());
+    let targetScale = 0.7 - (distToCenter / (800 * titleScale)) * 0.25;
     targetScale = Math.max(0.4, Math.min(0.7, targetScale));
 
     stickers.push({
@@ -745,8 +932,8 @@ function updateBalance() {
     sumX += s.targetX;
   }
   const avgX = sumX / stickers.length;
-  const diffX = avgX - 756;
-  const maxDev = 120; // Safe threshold
+  const diffX = avgX - titleCx;
+  const maxDev = 120 * titleScale; // Safe threshold
 
   if (!isCollapsing) {
     containerAngle = (diffX / maxDev) * 15; // Max tilt 15 degrees before collapse
@@ -766,8 +953,8 @@ function triggerCollapse(diffX) {
   containerVy = -100; // Small jump
   containerAngleVelocity = diffX > 0 ? 120 : -120; // Spin velocity
 
-  const originX = 756;
-  const originY = 312;
+  const originX = titleCx;
+  const originY = titlePivotY();
   const angleRad = containerAngle * Math.PI / 180;
   const cosA = Math.cos(angleRad);
   const sinA = Math.sin(angleRad);
@@ -977,7 +1164,7 @@ function animate(ts) {
       s.rotation += s.vr * dt;
 
       // Bounce off bottom floor boundary
-      const floor = 900;
+      const floor = H * 0.916; // 900 on the 982-high design
       if (s.y > floor) {
         s.y = floor;
         s.vy = -s.vy * 0.35; // damp
@@ -986,7 +1173,7 @@ function animate(ts) {
       }
       // Bounce off side walls
       if (s.x < 50) { s.x = 50; s.vx = -s.vx * 0.5; }
-      if (s.x > 1462) { s.x = 1462; s.vx = -s.vx * 0.5; }
+      if (s.x > W - 50) { s.x = W - 50; s.vx = -s.vx * 0.5; }
     }
 
     // Trigger Print mid-collapse (0.8 seconds) to capture dynamic splash action
@@ -1042,8 +1229,8 @@ function animate(ts) {
       ctx.save();
       // Apply container tilt if not collapsed
       if (!isCollapsing) {
-        const originX = 756;
-        const originY = 312;
+        const originX = titleCx;
+        const originY = titlePivotY();
         ctx.translate(originX, originY + containerY);
         ctx.rotate(containerAngle * Math.PI / 180);
         ctx.translate(-originX, -originY);
@@ -1053,7 +1240,7 @@ function animate(ts) {
       ctx.rotate(s.rotation);
       const img = stickerImages[s.type];
       if (img && img.complete) {
-        const baseW = stickerBaseWidths[s.type];
+        const baseW = stickerBaseWidths[s.type] * titleScale;
         const aspect = img.height / img.width;
         const w = baseW * s.scale;
         const h = baseW * aspect * s.scale;
@@ -1069,7 +1256,7 @@ function animate(ts) {
       ctx.translate(activeDragSticker.x, activeDragSticker.y);
       const img = stickerImages[activeDragSticker.type];
       if (img && img.complete) {
-        const baseW = stickerBaseWidths[activeDragSticker.type];
+        const baseW = stickerBaseWidths[activeDragSticker.type] * titleScale;
         const aspect = img.height / img.width;
         const w = baseW * 0.6;
         const h = baseW * aspect * 0.6;
@@ -1105,20 +1292,19 @@ function resetGame() {
     bgTitleSvg.style.transform = `translateY(0px) rotate(0deg)`;
   }
 
-  buildCloths();
+  applyLayout();
 }
 
 // ─────────────────────────────────────────────
 //  Boot
 // ─────────────────────────────────────────────
-if (document.fonts && document.fonts.ready) {
-  document.fonts.ready.then(() => {
-    buildCloths();
-    buildMaskPoints();
-    requestAnimationFrame(animate);
-  });
-} else {
-  buildCloths();
-  buildMaskPoints();
+function boot() {
+  applyLayout();
   requestAnimationFrame(animate);
+}
+
+if (document.fonts && document.fonts.ready) {
+  document.fonts.ready.then(boot);
+} else {
+  boot();
 }

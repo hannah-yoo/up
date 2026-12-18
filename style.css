@@ -9,32 +9,46 @@ html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
-  background: #1e1e1e;
+  background: rgb(255, 252, 249);
   font-family: 'Noto Sans KR', sans-serif;
-  display: flex;
-  justify-content: center;
-  align-items: center;
 }
 
-/* ===== POSTER CONTAINER ===== */
+body {
+  position: fixed;
+  inset: 0;
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* ===== FULL-BLEED POSTER ===== */
 /*
-  Fixed 1512×982 design canvas, scaled to fit viewport.
-  All child positions are absolute in this coordinate space.
+  The cream poster sheet itself fills the whole viewport edge to edge
+  (100vw × 100dvh), with no letterbox bars or outer border.
+  paper.js sizes .poster-stage in design units (stage width follows the
+  viewport's aspect ratio, design height stays 982) and scales it with --scale
+  so the stage covers the viewport exactly.
 */
 .poster-container {
-  position: relative;
-  width: 1512px;
-  height: 982px;
-  /* Figma frame background: warm cream rgb(255,252,248) */
+  position: absolute;
+  inset: 0;
+  width: var(--vw, 100vw);
+  height: var(--vh, 100dvh);
   background: rgb(255, 252, 249);
   overflow: hidden;
-  box-shadow: 0 10px 60px rgba(0, 0, 0, 0.5);
-  transform: scale(var(--scale, 1));
+}
+
+.poster-stage {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  background: rgb(255, 252, 249);
+  overflow: hidden;
+  transform: translate(-50%, -50%) scale(var(--scale, 1));
   transform-origin: center center;
-  flex-shrink: 0;
 }
 
 /* ===== LAYER 1: BACKGROUND TITLE 業 ===== */
+/* Position and size are set by paper.js in design units. */
 .bg-title {
   position: absolute;
   left: 406px;
@@ -44,6 +58,7 @@ html, body {
   pointer-events: none;
   z-index: 1;
   user-select: none;
+  overflow: visible;
 }
 
 #bgTitleText {
@@ -65,7 +80,7 @@ html, body {
 /* ===== LAYER 2: DECORATIVE ASSETS ===== */
 /*
   Always visible — sit behind the rice paper, revealed as it burns away.
-  Positions from Figma (frame-relative):
+  Positions are set by paper.js (defaults below match the 1512×982 design).
 */
 .assets-layer {
   position: absolute;
@@ -127,10 +142,12 @@ html, body {
   height: 100%;
   z-index: 10;
   cursor: default;
+  touch-action: none;
 }
 
 /* ===== PRINT PREVIEW (FOR TESTING) ===== */
 body.force-print-preview {
+  position: static !important;
   background: #ffffff !important;
   width: 100% !important;
   height: 100% !important;
@@ -142,11 +159,18 @@ body.force-print-preview {
   align-items: center !important;
 }
 body.force-print-preview .poster-container {
+  position: static !important;
+  width: auto !important;
+  height: auto !important;
+  background: #ffffff !important;
+  display: flex !important;
+  justify-content: center !important;
+  align-items: center !important;
+}
+body.force-print-preview .poster-stage {
   position: relative !important;
   left: auto !important;
   top: auto !important;
-  width: 1512px !important;
-  height: 982px !important;
   transform: scale(0.6) !important;
   transform-origin: center center !important;
   box-shadow: none !important;
@@ -208,6 +232,7 @@ body.force-print-preview .print-text-en {
     margin: 10mm;
   }
   html, body {
+    position: static !important;
     background: #ffffff !important;
     width: 100% !important;
     height: 100% !important;
@@ -221,13 +246,22 @@ body.force-print-preview .print-text-en {
     print-color-adjust: exact !important;
   }
   .poster-container {
+    position: static !important;
+    width: 100% !important;
+    height: 100% !important;
+    display: flex !important;
+    justify-content: center !important;
+    align-items: center !important;
+    background: #ffffff !important;
+    overflow: visible !important;
+  }
+  .poster-stage {
     position: relative !important;
     left: auto !important;
     top: auto !important;
-    width: 1512px !important;
-    height: 982px !important;
-    /* Scale width to fit A4 landscape (297mm - 20mm margins = 277mm) */
-    transform: scale(calc(277mm / 1512px)) !important;
+    flex: 0 0 auto !important;
+    /* paper.js sets --print-scale so the stage fits the A4 landscape page. */
+    transform: scale(var(--print-scale, 0.52)) !important;
     transform-origin: center center !important;
     box-shadow: none !important;
     background: rgb(255, 252, 249) !important;
